@@ -243,7 +243,7 @@ textarea:focus{outline:none;border-color:var(--brand)}
 <body>
 <div class="top">
   <div class="top-in">
-    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1112.1708</span></div>
+    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1120.1629</span></div>
     <div class="storebox">
       <span>门店</span><select id="storeSel"></select>
       <span id="todayLbl" class="hint"></span>
@@ -286,13 +286,16 @@ textarea:focus{outline:none;border-color:var(--brand)}
     <div class="panel" id="todoAPanel">
       <div class="ph"><h3>常规随访名单</h3>
         <span class="hint">预计购药日在今天~下周日之间、或已超期 30 天内的人全部进入，不设上限</span>
-        <div class="sp"></div><span class="hint" id="todoA_cnt"></span></div>
+        <div class="sp"></div>
+        <button class="btn ghost sm" id="btnExpTodoA">导出名单</button>
+        <span class="hint" id="todoA_cnt"></span></div>
       <div class="tw"><table><thead><tr id="todoA_head"></tr></thead><tbody id="todoA_body"></tbody></table></div>
     </div>
     <div class="panel" id="todoBPanel">
       <div class="ph"><h3>重点患者维护（每家门店每周 5 人）</h3>
         <span class="hint">优先有脱落风险 → 其次超期 → 历史随访失败；可手动调整</span>
         <div class="sp"></div>
+        <button class="btn ghost sm" id="btnExpTodoB">导出名单</button>
         <button class="btn ghost sm" id="btnRePick">重新推荐</button>
         <button class="btn sm" id="btnPickDlg">手动调整</button>
         <span class="hint" id="todoB_cnt"></span></div>
@@ -1462,6 +1465,7 @@ function renderTodo(tablesOnly){
   var routine=routineList(store).filter(function(x){ return inHosp(x.p); });
   var routineAll=routine.slice();
   routine=routine.filter(inKind);
+  S._todoRoutine=routine;      // 供"导出名单"使用（当前筛选后的实际名单）
   $('#todoA_head').innerHTML=head;
   $('#todoA_body').innerHTML=routine.length? routine.map(function(x){
     return todoRow(x.p,x.task,'',x.overdue, x.overdue>13?'var(--bad)':'inherit');
@@ -1477,6 +1481,7 @@ function renderTodo(tablesOnly){
   if(hc) hc.textContent=cur.length? ('当前只看 '+cur.length+' 家：'+cur.join('、')) : ('共 '+harr.length+' 家医院');
 
   var focus=focusList(store, cur);       // 名额仍 5 人，候选池按所选医院收窄
+  S._todoFocus=focus;                    // 供"导出名单"使用
   $('#todoB_head').innerHTML=head;
   $('#todoB_body').innerHTML=focus.length? focus.map(function(x){
     return todoRow(x.p,x.task,'focus', x.p.overdue==null?null:x.p.overdue,'var(--bad)');
@@ -2469,6 +2474,27 @@ function exportPatients(){
   XLSX.writeFile(aoaToBook(aoa,'患者档案',[12,10,16,18,10,12,8,9,9,8,14,12,8,10,12,18,10,24]),
     '达必妥_患者档案_'+tag+'_'+list.length+'人.xlsx');
 }
+/* 待办名单导出：按当前医院/类型筛选后的实际名单（kind: routine|focus） */
+function expTodoList(kind){
+  var rows = kind==='focus' ? (S._todoFocus||[]) : (S._todoRoutine||[]);
+  if(!rows.length){ toast('当前筛选下没有名单可导出'); return; }
+  var head=['患者','会员号','电话','医院','医生','门店','最近购药','最近支数','预计下次购药','超期天数','类型','上次随访','随访结果','随访内容'];
+  var aoa=[head];
+  var failRe=/未接|未拨通|未接通|拨不通|拒接|挂断|联系不上|失联|电话不通|关机|停机|空号|暂停服务|不是本人|无法接通/;
+  rows.forEach(function(x){
+    var p=x.p, lf=p.lastFollow, od=x.overdue;
+    if(kind!=='focus') od = (p.overdue==null?null:p.overdue);
+    var tp = kind==='focus' ? focusKind(p) : kindOf(od, p.planned);
+    var res = lf ? (failRe.test((lf.reason||'')+(lf.fb||''))?'联系失败':'已联系') : '无随访';
+    aoa.push([p.name||'', keyOfPat(p), p.phone||'', p.hosp||'', p.doc||'', p.store||'',
+      fmtD(p.lastDate), (p.lastBranches==null?'':p.lastBranches), fmtD(p.planned), (od==null?'':od),
+      tp||'', lf?fmtD(lf.date):'', res, lf?(lf.fb||lf.other||lf.reason||''):'']);
+  });
+  var hosp=(S.todoHosp&&S.todoHosp.length)? ('_'+(S.todoHosp.length===1?S.todoHosp[0]:('等'+S.todoHosp.length+'家医院'))) : '';
+  XLSX.writeFile(aoaToBook(aoa, kind==='focus'?'重点维护名单':'常规随访名单', [10,10,13,18,8,14,11,8,11,8,10,11,9,32]),
+    '达必妥_'+(kind==='focus'?'重点维护':'常规随访')+'_'+fmtD(S.today)+hosp+'_'+rows.length+'人.xlsx');
+  toast('已导出 '+rows.length+' 人');
+}
 function copyText(txt,label){
   function fb(){ var ta=document.createElement('textarea'); ta.value=txt; ta.style.position='fixed'; ta.style.opacity='0';
     document.body.appendChild(ta); ta.select(); try{document.execCommand('copy'); toast(label+'已复制');}catch(e){toast('复制失败');}
@@ -2907,6 +2933,9 @@ $$('#ptDropSeg button').forEach(function(b){
   };
 });
 $('#btnExpPatients').onclick=exportPatients;
+// 待办页导出
+if($('#btnExpTodoA')) $('#btnExpTodoA').onclick=function(){ expTodoList('routine'); };
+if($('#btnExpTodoB')) $('#btnExpTodoB').onclick=function(){ expTodoList('focus'); };
 
 // 批量设置
 $('#btnBatch').onclick=function(){
