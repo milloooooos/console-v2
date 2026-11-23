@@ -243,7 +243,7 @@ textarea:focus{outline:none;border-color:var(--brand)}
 <body>
 <div class="top">
   <div class="top-in">
-    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1120.1629</span></div>
+    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1123.1147</span></div>
     <div class="storebox">
       <span>门店</span><select id="storeSel"></select>
       <span id="todayLbl" class="hint"></span>
@@ -1180,12 +1180,47 @@ function reasonClass(p){
   if(/延迟|推迟|外出|出差|没时间|忘记|下次/.test(t)) return '延迟用药';
   return '其他原因';
 }
-function plannedIn(store, a, b){
+/* 计算每位患者在 cutoff 之前（cutoff 当天及以后不算）的"预计下次购药日"。
+   关键：报告里"本周应购"必须按周期开始时能看到的应购日来定，否则患者提前购药后
+   planned 被推到下个周期，就从本周应购名单里消失了（既不算应购、也不算实际购药）。 */
+function plannedAsOf(cutoff){
+  var pm={}, byMid={}, byPhone={}, byName={};
+  S.patients.forEach(function(p){
+    pm[p.key]=p;
+    (p.mids||[]).forEach(function(m){ if(m) byMid[m]=p; });
+    if(p.phone) byPhone[p.phone]=p;
+    if(p.name) byName[nname(p.name)]=p;
+  });
+  var day={};
+  dedupeSales(S.sales).list.forEach(function(s){
+    if(!(s.date<cutoff)) return;
+    var p=(s.mid&&byMid[s.mid])||(s.phone&&byPhone[s.phone])||(s.name&&byName[nname(s.name)]);
+    if(!p) return;
+    var dk=fmtD(s.date);
+    if(!day[p.key]) day[p.key]={};
+    day[p.key][dk]=(day[p.key][dk]||0)+s.branches;
+  });
+  var out={};
+  Object.keys(day).forEach(function(k){
+    var p=pm[k]; if(!p) return;
+    if(p.planOverride && p.planOverride.date){ out[k]=p.planOverride.date; return; }
+    var ds=Object.keys(day[k]).filter(function(d){ return day[k][d]>0; }).sort();
+    if(!ds.length) return;
+    var last=parseD(ds[ds.length-1]), br=day[k][ds[ds.length-1]];
+    out[k]= last + Math.round(br*(p.cycle||S.cfg.oldCycle))*DAY;
+  });
+  return out;
+}
+/* asOf 传入时：用"asOf 之前的销售"算应购日（报告窗口回溯）；不传则用当前 planned（如下周预计） */
+function plannedIn(store, a, b, asOf){
   var hs=S.rpHosp||[];
+  var pmap=(asOf!=null)? plannedAsOf(asOf) : null;
   return S.patients.filter(function(p){
-    if(!ownedBy(p,store)||p.planned==null) return false;
+    if(!ownedBy(p,store)) return false;
     if(hs.length && hs.indexOf(p.hosp)<0) return false;
-    return p.planned>=a && p.planned<=b;
+    var pl = pmap? pmap[p.key] : p.planned;
+    if(pl==null) return false;
+    return pl>=a && pl<=b;
   });
 }
 function keyOfPat(p){ return p.mids[0]||p.phone||p.key; }
@@ -1201,7 +1236,7 @@ function metricsA(store, from, to){
   var fw=followIn(store,tw[0],tw[1]);
   var followedNext=next.filter(function(p){ return fw[keyOfPat(p)]; });
   var confirm=followedNext.filter(function(p){ return p.intent==='yes'||(fw[keyOfPat(p)]||[]).some(function(f){return f.intent==='yes';}); });
-  var expect=plannedIn(store,tw[0],tw[1]);
+  var expect=plannedIn(store,tw[0],tw[1], tw[0]);   // 按本周开始时能看到的应购日算（含提前购药者）
   var bought=salesIn(store,tw[0],tw[1]);
   var actual=expect.filter(function(p){ return bought[keyOfPat(p)]; });
   var miss=expect.filter(function(p){ return !bought[keyOfPat(p)]; });
@@ -1221,7 +1256,7 @@ function metricsB(store, a, b){
   var sc=function(p){ return (!hs.length||hs.indexOf(p.hosp)>=0); };
   var owners=S.patients.filter(function(p){ return ownedBy(p,store)&&sc(p); });
   var histAll=S.patients.filter(function(p){ return inStore(p,store)&&p.visits>0&&sc(p); });
-  var expect=plannedIn(store,a,b);
+  var expect=plannedIn(store,a,b, a);   // 按窗口起点前的应购日算（含窗口内提前购药者）
   var bought=salesIn(store,a,b);
   var actual=expect.filter(function(p){return bought[keyOfPat(p)];});
   var miss=expect.filter(function(p){return !bought[keyOfPat(p)];});
@@ -1242,7 +1277,7 @@ function metricsB(store, a, b){
   var nw=[b+DAY, b+7*DAY];
   var next=plannedIn(store,nw[0],nw[1]);
   var fw=followIn(store,a,b);
-  var back2=plannedIn(store, a-14*DAY, a-8*DAY);
+  var back2=plannedIn(store, a-14*DAY, a-8*DAY, a-14*DAY);   // 上上周应回：按那段开始时的应购日算
   var back2Miss=back2.filter(function(p){
     var s2=salesIn(store,a-14*DAY,a-8*DAY);
     return !s2[keyOfPat(p)];
