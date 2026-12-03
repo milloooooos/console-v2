@@ -243,7 +243,7 @@ textarea:focus{outline:none;border-color:var(--brand)}
 <body>
 <div class="top">
   <div class="top-in">
-    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1123.1147</span></div>
+    <div class="brand">达必妥患者管理与药师随访工作台<small>V2.0</small><span style="font-size:11px;color:var(--muted2);margin-left:8px;font-weight:400" title="构建时间，用来确认你打开的是不是最新版">build 1203.1220</span></div>
     <div class="storebox">
       <span>门店</span><select id="storeSel"></select>
       <span id="todayLbl" class="hint"></span>
@@ -699,8 +699,11 @@ function parseSales(rows){
     var pack=packOf(get(r,c.code),get(r,c.name),get(r,c.spec))||2;
     var mid=get(r,c.mid), phone=normPhone(get(r,c.phone)), nm=get(r,c.pname);
     if(!mid&&!phone&&!nm) return;
-    var ticket=get(r,c.ticket), line=get(r,c.line)||String(i+1);
+    var ticket=get(r,c.ticket), lineRaw=get(r,c.line);
     var store=get(r,c.store)||'';
+    // 行标识：优先用源表的"序号"；若没有序号，**不能用行号**（换排序/重复导入都会变），
+    // 否则同一行会被当成新行 → 重复累加。无序号时改用"内容指纹"做行标识，保证重复导入幂等。
+    var line = lineRaw || hash([fmtD(d), mid||phone||nm, get(r,c.code), q, get(r,c.amt)].join('|'));
     // 主键必须带门店：不同药房的小票号会重号，只用 小票#行号 会让后导入的门店覆盖前一家
     // 门店名做归一化（括号全/半角、空格），否则同一家店两种写法会生成两个 key → 重复导入不去重
     out.push({
